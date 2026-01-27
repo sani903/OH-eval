@@ -153,6 +153,37 @@ def get_instruction(instance: pd.Series, metadata: EvalMetadata) -> MessageActio
     # Render the instruction
     instruction = template.render(context)
 
+    # Load and add localization hints if available
+    localization_file = os.path.join(os.path.dirname(__file__), 'localization_index.json')
+    if os.path.exists(localization_file):
+        try:
+            with open(localization_file, 'r') as f:
+                localization_data = json.load(f)
+            
+            instance_id = instance['instance_id']
+            if instance_id in localization_data:
+                loc_info = localization_data[instance_id].get('localization', {})
+                
+                if loc_info:
+                    hint_parts = ["\n\n## Code Localization Hints\nA code localization agent has identified the following relevant locations that may help you solve this issue:\n"]
+                    
+                    if loc_info.get('files'):
+                        hint_parts.append("Relevant Files:\n" + '\n'.join(f"  - {f}" for f in loc_info['files']))
+                    
+                    if loc_info.get('entities'):
+                        hint_parts.append("Relevant Entities:\n" + '\n'.join(f"  - {e}" for e in loc_info['entities']))
+                    
+                    if loc_info.get('locations'):
+                        hint_parts.append("Specific Locations:\n" + '\n'.join(
+                            f"  - File: {loc['file']}, Class: {loc.get('class_name', 'N/A')}, Function: {loc.get('function_name', 'N/A')}"
+                            for loc in loc_info['locations']
+                        ))
+                    
+                    instruction += '\n\n'.join(hint_parts)
+                    logger.info(f"Added localization hints for instance {instance_id}")
+        except Exception as e:
+            logger.warning(f"Failed to load localization data: {e}")
+
     if RUN_WITH_BROWSING:
         instruction += (
             '<IMPORTANT!>\nYou SHOULD NEVER attempt to browse the web. </IMPORTANT!>\n'
@@ -166,7 +197,6 @@ def get_instruction(instance: pd.Series, metadata: EvalMetadata) -> MessageActio
         image_urls = assets['problem_statement']
         return MessageAction(content=instruction, image_urls=image_urls)
     return MessageAction(content=instruction)
-
 
 # TODO: migrate all swe-bench docker to ghcr.io/openhands
 DEFAULT_DOCKER_IMAGE_PREFIX = os.environ.get(
@@ -223,7 +253,7 @@ def get_config(
     sandbox_config = get_default_sandbox_config_for_eval()
     sandbox_config.base_container_image = base_container_image
     sandbox_config.enable_auto_lint = True
-    sandbox_config.use_host_network = False
+    sandbox_config.use_host_network = True
     # Add platform to the sandbox config to solve issue 4401
     sandbox_config.platform = 'linux/amd64'
     sandbox_config.remote_runtime_resource_factor = get_instance_resource_factor(
